@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Self-Healing Data Plane — Runtime Architecture",
+    "quality_profile": "showcase",
+    "viewBox": [1320, 730],
+    "views": [
+      { "id": "primary-path", "label": "Primary healing path", "focus": ["api", "pipelines", "classifier", "guardrails", "recovery", "memory"], "note": "A triggered run fails, gets classified, passes the policy gate, and is recovered deterministically." },
+      { "id": "model-egress", "label": "Model egress", "focus": ["classifier", "proposer", "llm"], "note": "The only two components that send failure context to third-party inference APIs." },
+      { "id": "durable-state", "label": "Durable state", "focus": ["recovery", "memory", "warehouse"], "note": "Where healed rows, quarantined rows, and the audit trail come to rest." }
+    ]
+  },
+  "components": [
+    { "id": "sdk", "type": "backend", "label": "selfheal SDK", "sublabel": "@healed", "pos": [70, 100], "size": [170, 68] },
+    { "id": "llm", "type": "external", "label": "Model Providers", "sublabel": "inference APIs", "pos": [370, 100], "size": [170, 68] },
+    { "id": "proposer", "type": "backend", "label": "Fix Proposer", "sublabel": "proposer.py", "pos": [970, 100], "size": [170, 68] },
+
+    { "id": "pipelines", "type": "backend", "label": "ETL Pipelines", "sublabel": "pipelines/*.py", "pos": [70, 350], "size": [170, 68] },
+    { "id": "classifier", "type": "backend", "label": "JEV Classifier", "sublabel": "classifier.py", "pos": [370, 350], "size": [170, 68] },
+    { "id": "guardrails", "type": "security", "label": "Guardrails", "sublabel": "policy gate", "pos": [670, 350], "size": [170, 68] },
+    { "id": "recovery", "type": "backend", "label": "Recovery Engine", "sublabel": "no LLM calls", "pos": [970, 350], "size": [170, 68] },
+
+    { "id": "api", "type": "backend", "label": "Control Plane", "sublabel": "FastAPI :8000", "pos": [70, 580], "size": [170, 68] },
+    { "id": "ui", "type": "frontend", "label": "Dashboard", "sublabel": "SSE live view", "pos": [370, 580], "size": [170, 68] },
+    { "id": "memory", "type": "database", "label": "Failure Memory", "sublabel": "self_healing.db", "pos": [770, 580], "size": [170, 68] },
+    { "id": "warehouse", "type": "database", "label": "PostgreSQL", "sublabel": "self_healing_db", "pos": [1070, 580], "size": [170, 68] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Third-party model egress", "wraps": ["llm"] },
+    { "kind": "security-group", "label": "Fail-closed policy gate", "wraps": ["guardrails"] },
+    { "kind": "region", "label": "Durable audit state", "wraps": ["memory", "warehouse"] }
+  ],
+  "connections": [
+    { "id": "ui-to-api", "from": "ui", "to": "api", "label": "REST + SSE" },
+    { "id": "api-runs-pipeline", "from": "api", "to": "pipelines", "label": "trigger run", "variant": "emphasis" },
+    { "id": "sdk-wraps-pipeline", "from": "sdk", "to": "pipelines", "label": "wraps ETL fns", "variant": "dashed", "labelAt": [162, 182] },
+    { "id": "sdk-reports-home", "from": "sdk", "to": "api", "label": "report heal events", "variant": "dashed", "fromSide": "left", "toSide": "left", "via": [[40, 134], [40, 614]], "labelAt": [80, 432] },
+    { "id": "pipeline-fails", "from": "pipelines", "to": "classifier", "label": "exception", "variant": "emphasis" },
+    { "id": "classify-call", "from": "classifier", "to": "llm", "label": "classify", "variant": "dashed" },
+    { "id": "jev-decision", "from": "classifier", "to": "guardrails", "label": "JEV decision", "variant": "emphasis" },
+    { "id": "gate-passes", "from": "guardrails", "to": "recovery", "label": "safe to heal", "variant": "emphasis" },
+    { "id": "recovery-logs", "from": "recovery", "to": "memory", "label": "log outcome", "variant": "emphasis" },
+    { "id": "recovery-escalates", "from": "recovery", "to": "proposer", "label": "escalate" },
+    { "id": "proposal-call", "from": "proposer", "to": "llm", "label": "propose fix", "variant": "dashed" },
+    { "id": "recovery-writes", "from": "recovery", "to": "warehouse", "label": "write rows", "fromSide": "bottom", "toSide": "top" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Primary path",
+      "items": [
+        "POST /api/runs/trigger loads a file from pipelines/ and runs it",
+        "The raised exception plus prior failures becomes a FailureContext",
+        "classify_failure() returns a typed JEVResult, never free text",
+        "execute_recovery() then validate_recovery() then memory.write()"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Classification chain",
+      "items": [
+        "Server: TypeSafe JEV, then Anthropic claude-haiku-4-5, then NVIDIA NIM, then keywords",
+        "SDK: TypeSafe, then Anthropic, then local Ollama qwen3-coder:30b on :11434",
+        "Proposer: Vertex AI gemini-2.5-flash, then Ollama, then a static template",
+        "7 failure types, 6 recovery actions, severity 1-5, confidence 0-1"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Fail-closed guardrails",
+      "items": [
+        "Auto-heal requires confidence >= 0.65 and severity <= 3",
+        "PERMISSION, CODE_DEFECT, RESOURCE and UNKNOWN always escalate",
+        "retry_count >= 3 forces escalation; backoff is 2^(n-1) seconds",
+        "Per-action floors: retry 0.95, schema fix 0.98, quarantine 0.90"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Durable state",
+      "items": [
+        "SQLite: failure_memory, healing_log, schema_registry, schema_approvals",
+        "PostgreSQL: raw, clean and quarantine transactions plus approval_queue",
+        "Quarantined rows are retained for forensics, never deleted",
+        "failure_memory is replayed back into the classifier as prior context"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Human in the loop",
+      "items": [
+        "Severity >= 4 produces a written proposal in approval_queue",
+        "POST /api/approve/{run_id} applies it; /api/regenerate/{run_id} redrafts it",
+        "GET /api/stream pushes every stage transition to the dashboard over SSE",
+        "SDK deployments report home through POST /api/sdk/report"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Trust boundaries",
+      "items": [
+        "Only error text, traceback and pipeline source leave the host",
+        "With no API keys set, classification stays on-host via Ollama or keywords",
+        "The :8000 control plane has no authentication - bind it to localhost",
+        "The recovery engine calls no model; it only executes the gated decision"
+      ]
+    }
+  ]
+}

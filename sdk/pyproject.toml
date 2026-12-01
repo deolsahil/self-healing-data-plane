@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "selfheal-sdk"
+version = "0.3.5"
+description = "AI self-healing data plane — TypeSafe JEV + runbook-driven recovery for any Python ETL pipeline"
+authors = [{ name = "Sahil Deol" }]
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = ["data pipeline", "self-healing", "AI", "ETL", "fault tolerance", "JEV", "TypeSafe"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Libraries",
+]
+
+# Core: zero required deps — just Python stdlib
+dependencies = []
+
+[project.optional-dependencies]
+typesafe = ["typesafe-sdk"]                                          # TypeSafe JEV (recommended)
+anthropic = ["anthropic>=0.40.0"]                                   # Claude Haiku fallback
+ollama    = ["openai>=1.50.0"]                                       # Ollama local LLM fallback
+server    = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "psycopg2-binary>=2.9.9"]
+all       = ["typesafe-sdk", "anthropic>=0.40.0", "openai>=1.50.0", "fastapi>=0.115", "uvicorn[standard]>=0.30", "psycopg2-binary>=2.9.9"]  # openai pkg used for Ollama compat API
+
+[tool.setuptools.packages.find]
+where   = ["."]
+include = ["selfheal*"]
